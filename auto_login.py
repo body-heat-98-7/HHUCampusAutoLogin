@@ -91,6 +91,8 @@ def _proxy_client_running():
     try:
         r = _run(["tasklist"], capture_output=True, timeout=15)
         raw = r.stdout or b""
+        if r.returncode or not raw.strip():
+            return True
         txt = raw.decode("gbk", "replace")
         if "\ufffd" in txt or not txt.strip():
             txt = raw.decode("utf-8", "replace")
@@ -108,18 +110,55 @@ def _proxy_client_running():
         return True
 
 
+def _all_local_proxies_refused(server):
+    """只有每个代理端点都明确拒绝本地连接，才允许清理。"""
+    entries = [part.strip() for part in server.split(";") if part.strip()]
+    if not entries:
+        return False
+    for entry in entries:
+        endpoint = entry.split("=", 1)[-1].strip()
+        match = re.fullmatch(r"(127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})",
+                             endpoint, re.I)
+        if not match or not 1 <= int(match[2]) <= 65535:
+            return False
+        host = match[1].lower()
+        hosts = ("127.0.0.1", "::1") if host == "localhost" else (host.strip("[]"),)
+        for address in hosts:
+            try:
+                with socket.create_connection((address, int(match[2])), timeout=0.5):
+                    return False
+            except ConnectionRefusedError:
+                continue
+            except OSError:
+                return False
+    return True
+
+
+def _proxy_in_use():
+    """进程或系统代理可能仍在使用时，跳过本次自动连接和认证。"""
+    if not IS_WINDOWS:
+        return False
+    if _proxy_client_running():
+        return True
+    try:
+        import winreg
+        sub = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub) as key:
+            try:
+                enabled, _ = winreg.QueryValueEx(key, "ProxyEnable")
+            except FileNotFoundError:
+                return False
+            if not int(enabled):
+                return False
+            server, _ = winreg.QueryValueEx(key, "ProxyServer")
+            return not _all_local_proxies_refused(server)
+    except Exception as e:
+        log.debug("无法确认系统代理状态: %s", e)
+        return True
+
+
 def heal_dead_proxy():
-    """系统代理开着、却没有任何代理客户端在运行时，把系统代理关掉。
-
-    真实事故（2026-11-19、11-27）：代理软件的「服务」开机会把系统代理写好，
-    真正干活的客户端并没有启动，于是所有走系统代理的程序（浏览器、.NET、
-    证书吊销检查）全部连到死端口——表现为"WiFi 信号满格却没网"，
-    而 QQ / 微信（不走系统代理）照常能用。
-
-    安全边界（很重要）：
-    - 只要有任意代理客户端在运行，本函数立刻返回，绝不改动任何设置；
-    - 只有在"代理开着 + 一个代理进程都没有"时才关闭，不会影响正常使用代理。
-    """
+    """未检测到客户端，且所有本地代理端口明确拒绝连接时，关闭失效的系统代理。"""
     if not IS_WINDOWS:
         return False
     try:
@@ -148,9 +187,13 @@ def heal_dead_proxy():
             except FileNotFoundError:
                 server = ""
 
+            if not _all_local_proxies_refused(server):
+                return False
+            # 探测期间客户端可能已改写代理地址。
+            if winreg.QueryValueEx(key, "ProxyServer")[0] != server:
+                return False
             winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 0)
-            log.warning("系统代理指向 %s，但没有任何代理程序在运行，已自动关闭"
-                        "（否则浏览器会整机断网）", server or "(空)")
+            log.warning("所有本地代理端口均拒绝连接，已关闭失效的系统代理")
             return True
     except Exception as e:
         log.debug("检查系统代理失败: %s", e)
@@ -238,7 +281,8 @@ def wlan_connected():
     if not m:
         return True
     state = m.group(1).strip().lower()
-    return state == "connected" or "已连接" in state
+    # 正在连接、认证或状态未知时，不抢占其他网络。
+    return state not in ("disconnected", "已断开连接", "已断开", "未连接")
 
 
 def campus_ssid_visible(ssid):
@@ -585,7 +629,6 @@ def cmd_check(cfg, force=False):
 
 def cmd_login(cfg, force=False):
     p = Portal(cfg)
-    # 只在网卡确实没连上时才尝试连回校园网；连着任何网络都不插手
     if not p.on_campus():
         log.debug("当前不在校园网内，跳过")
         return 0
@@ -670,30 +713,39 @@ def _task_command():
 
 
 
-def cmd_boot(cfg):
-    """开机只做一件事：连上校园 WiFi，然后完成认证。
-
-    只在「登录 Windows 后」由独立任务调用一次；日常巡检不会执行本函数，
-    因此不会在白天抢走用户正在用的热点或家里 WiFi。
-    """
+def cmd_boot(cfg, *, periodic=False):
+    """开机最多尝试三次，日常巡检只尝试一次，已连接时照常检查在线状态。"""
     wanted = (cfg.get("campus_ssid") or "").strip()
-    prefix = cfg.get("campus_ip_prefix", "10.")
-    p = Portal(cfg)
+    if _proxy_in_use():
+        log.warning("代理可能在用，跳过本次自动连接和认证")
+        return 3
 
+    connected_now = wlan_connected()
     ssid_now = current_ssid()
-    if wlan_connected() and ssid_now != wanted:
+    if connected_now and ssid_now != wanted:
         # 已经连着手机热点或家里 WiFi：绝对不抢，直接退出。
-        # 「开机自动连校园网」只在完全没有网络连接时才生效。
         log.info("当前连着 %s，不干预", ssid_now or "其他网络")
         return 0
 
-    if not wlan_connected():
+    if not connected_now and ssid_now:
+        return 0  # 两次查询之间已连上 WiFi，交给下一次网络事件处理
+    if not connected_now:
         connected = False
-        for attempt in range(3):
+        for attempt in range(1 if periodic else 3):
             if not campus_ssid_visible(wanted):
                 log.warning("第 %d 次：扫描不到 %s", attempt + 1, wanted)
-                time.sleep(15)
+                if not periodic:
+                    time.sleep(15)
                 continue
+            if _proxy_in_use():
+                log.warning("代理可能在用，取消本次自动连接")
+                return 3
+            if wlan_connected():
+                if current_ssid() == wanted:
+                    connected = True
+                    break
+                log.info("已连接其他网络，停止尝试")
+                return 0
             log.info("正在连接 %s（第 %d 次）", wanted, attempt + 1)
             try:
                 _run(["netsh", "wlan", "connect", "name=%s" % wanted, "ssid=%s" % wanted],
@@ -707,23 +759,21 @@ def cmd_boot(cfg):
                     break
             if connected:
                 break
-            time.sleep(10)
+            if not periodic:
+                time.sleep(10)
         if not connected:
             log.warning("连接 %s 失败，本次放弃", wanted)
             return 1
         log.info("已连上 %s", wanted)
 
-    ip = wlan_ip()
-    if not ip.startswith(prefix):
-        log.info("本机 IP 是 %s，重新获取租约", ip or "无")
-        p._renew_dhcp(ip)
-        ip = wlan_ip()
-    if not ip.startswith(prefix):
-        log.warning("仍拿不到校园网 IP（%s），本次放弃", ip or "无")
-        return 1
-    log.info("校园网 IP: %s", ip)
-
-    return cmd_login(cfg, force=True)
+    if _proxy_in_use():
+        log.warning("代理可能在用，跳过本次认证")
+        return 3
+    if not wanted or current_ssid() != wanted:
+        log.info("无线网络已变化，跳过本次认证")
+        return 0
+    # cmd_login 内的 on_campus 已负责检查并在必要时更新 DHCP 租约。
+    return cmd_login(cfg, force=not periodic)
 
 
 def cmd_install(cfg, task_name=DEFAULT_TASK_NAME):
@@ -804,7 +854,9 @@ def cmd_install(cfg, task_name=DEFAULT_TASK_NAME):
         print("  · 事件触发器安装失败，仅靠定时巡检（最慢 %d 分钟恢复）" % minutes)
 
     print("\n立即试运行一次…")
-    if cmd_login(cfg) != 0:
+    if _proxy_in_use():
+        print("代理可能在用，跳过本次试运行。")
+    elif cmd_login(cfg) != 0:
         print("提示：计划任务已安装，但本次认证未成功。请检查日志或重新配置账号。")
     return 0
 
@@ -891,7 +943,7 @@ def main():
     args = build_parser().parse_args()
     setup_logging(args.verbose)
 
-    # 先填掉「死代理」这个坑（只在一个代理程序都没运行时才动手）
+    # 仅清理已确认失效的本地代理。
     if args.command not in ("setup", "uninstall"):
         heal_dead_proxy()
 
@@ -923,6 +975,8 @@ def main():
         return cmd_logout(cfg)
     if args.command == "check":
         return cmd_check(cfg, args.force)
+    if IS_WINDOWS and not args.force:
+        return cmd_boot(cfg, periodic=True)
     return cmd_login(cfg, args.force)
 
 

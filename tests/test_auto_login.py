@@ -105,6 +105,7 @@ class TaskTests(unittest.TestCase):
                     mock.patch.object(sys, "frozen", True, create=True), \
                     mock.patch.object(app.subprocess, "run", return_value=
                                       subprocess.CompletedProcess([], 0, b"", b"")) as run, \
+                    mock.patch.object(app, "_proxy_in_use", return_value=False), \
                     mock.patch.object(app, "cmd_login", return_value=1), \
                     contextlib.redirect_stdout(output):
                 self.assertEqual(app.cmd_install(valid_config()), 0)
@@ -300,6 +301,7 @@ class BootStartupTests(unittest.TestCase):
             out = io.StringIO()
             with mock.patch.object(app, "STARTUP_DIR", startup), \
                     mock.patch.object(app, "IS_WINDOWS", True), \
+                    mock.patch.object(app, "_proxy_in_use", return_value=False), \
                     mock.patch.object(app, "_task_command",
                                       return_value='"C:\\nope\\pythonw.exe" "C:\\nope\\auto_login.py"'), \
                     mock.patch.object(app, "_run",
@@ -319,6 +321,7 @@ class BootStartupTests(unittest.TestCase):
             open(fake_script, "wb").close()
             with mock.patch.object(app, "STARTUP_DIR", startup), \
                     mock.patch.object(app, "IS_WINDOWS", True), \
+                    mock.patch.object(app, "_proxy_in_use", return_value=False), \
                     mock.patch.object(app, "_task_command",
                                       return_value='"%s" "%s"' % (fake_py, fake_script)), \
                     mock.patch.object(app, "_run",
@@ -362,6 +365,83 @@ class DeadProxyTests(unittest.TestCase):
             out = name + "   1 Console   1   10,000 K\n"
             with mock.patch.object(app, "_run", return_value=self._fake_tasklist(out)):
                 self.assertTrue(app._proxy_client_running(), name)
+
+
+class AutomaticConnectionTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = valid_config()
+        self.campus = self.cfg["campus_ssid"]
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        for name, value in (("_proxy_in_use", False), ("current_ssid", ""),
+                            ("wlan_connected", False), ("campus_ssid_visible", True),
+                            ("_run", None), ("cmd_login", 0)):
+            setattr(self, name, stack.enter_context(mock.patch.object(app, name, return_value=value)))
+        stack.enter_context(mock.patch.object(app.time, "sleep"))
+
+    def test_proxy_blocks_boot_and_scheduled_tasks(self):
+        self._proxy_in_use.return_value = True
+        with mock.patch.object(app, "IS_WINDOWS", True), mock.patch.object(app, "setup_logging"), \
+                mock.patch.object(app, "heal_dead_proxy"), mock.patch.object(app, "load_json", return_value=self.cfg):
+            for args in ([], ["boot"], ["login"]):
+                with mock.patch.object(sys, "argv", ["auto_login.py"] + args):
+                    self.assertEqual(app.main(), 3)
+        self._run.assert_not_called()
+        self.cmd_login.assert_not_called()
+
+    def test_proxy_started_during_scan(self):
+        self._proxy_in_use.side_effect = [False, True]
+        self.assertEqual(app.cmd_boot(self.cfg), 3)
+        self._run.assert_not_called()
+
+    def test_hotspot_connected_during_scan(self):
+        self.wlan_connected.side_effect = [False, True]
+        self.current_ssid.side_effect = ["", "phone"]
+        self.assertEqual(app.cmd_boot(self.cfg), 0)
+        self._run.assert_not_called()
+        self.cmd_login.assert_not_called()
+
+    def test_periodic_connects_when_disconnected(self):
+        self.current_ssid.side_effect = ["", self.campus, self.campus]
+        self.assertEqual(app.cmd_boot(self.cfg, periodic=True), 0)
+        self.assertEqual(self._run.call_args[0][0][:3], ["netsh", "wlan", "connect"])
+        self.cmd_login.assert_called_once_with(self.cfg, force=False)
+
+    def test_proxy_started_while_connecting(self):
+        self.current_ssid.side_effect = ["", self.campus]
+        self._proxy_in_use.side_effect = [False, False, True]
+        self.assertEqual(app.cmd_boot(self.cfg), 3)
+        self.cmd_login.assert_not_called()
+
+    def test_existing_hotspot_is_preserved(self):
+        self.wlan_connected.return_value = True
+        self.current_ssid.return_value = "phone"
+        self.assertEqual(app.cmd_boot(self.cfg, periodic=True), 0)
+        self._run.assert_not_called()
+        self.cmd_login.assert_not_called()
+
+
+class ProxyEndpointTests(unittest.TestCase):
+    def test_live_second_endpoint_prevents_cleanup(self):
+        reg = mock.MagicMock()
+        reg.QueryValueEx.side_effect = lambda key, name: ({
+            "ProxyEnable": 1, "ProxyServer": "http=127.0.0.1:1;https=[::1]:2"}[name], 1)
+        with mock.patch.dict(sys.modules, {"winreg": reg}), mock.patch.object(app, "IS_WINDOWS", True), \
+                mock.patch.object(app, "_proxy_client_running", return_value=False), \
+                mock.patch.object(app.socket, "create_connection",
+                                  side_effect=[ConnectionRefusedError(), mock.MagicMock()] * 2):
+            self.assertFalse(app.heal_dead_proxy())
+            reg.SetValueEx.assert_not_called()
+            self.assertTrue(app._proxy_in_use())
+
+    def test_remote_unknown_timeout_and_refused(self):
+        with mock.patch.object(app.socket, "create_connection", side_effect=TimeoutError()) as conn:
+            for server in ("", "proxy.example:8000", "127.0.0.1:99999"):
+                self.assertFalse(app._all_local_proxies_refused(server))
+            conn.assert_not_called()
+            self.assertFalse(app._all_local_proxies_refused("127.0.0.1:7890"))
+            conn.side_effect = ConnectionRefusedError()
+            self.assertTrue(app._all_local_proxies_refused("127.0.0.1:7890"))
 
 
 if __name__ == "__main__":
