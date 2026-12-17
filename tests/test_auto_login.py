@@ -356,6 +356,27 @@ class DeadProxyTests(unittest.TestCase):
         with mock.patch.object(app, "_run", return_value=self._fake_tasklist(out)):
             self.assertTrue(app._proxy_client_running())
 
+    def test_lingering_gui_alone_is_not_a_client(self):
+        # 0dcloud 退出代理后 0dcloud.exe 可能还驻留托盘，但内核已退出；
+        # 此时不能把 GUI 进程当作"代理在用"，否则会一直跳过并卡死自动连接。
+        out = "0dcloud.exe   1234 Console   1   50,000 K\n"
+        with mock.patch.object(app, "_run", return_value=self._fake_tasklist(out)):
+            self.assertFalse(app._proxy_client_running())
+
+    def test_lingering_gui_does_not_block_dead_proxy_cleanup_or_auto_connect(self):
+        out = "0dcloud.exe   1234 Console   1   50,000 K\n"
+        reg = mock.MagicMock()
+        reg.QueryValueEx.side_effect = lambda key, name: ({
+            "ProxyEnable": 1, "ProxyServer": "127.0.0.1:17891"}[name], 1)
+        with mock.patch.dict(sys.modules, {"winreg": reg}), \
+                mock.patch.object(app, "IS_WINDOWS", True), \
+                mock.patch.object(app, "_run", return_value=self._fake_tasklist(out)), \
+                mock.patch.object(app.socket, "create_connection",
+                                  side_effect=ConnectionRefusedError()):
+            self.assertFalse(app._proxy_in_use())
+            self.assertTrue(app.heal_dead_proxy())
+            reg.SetValueEx.assert_called_once()
+
     def test_conservative_when_tasklist_fails(self):
         with mock.patch.object(app, "_run", side_effect=OSError("no tasklist")):
             self.assertTrue(app._proxy_client_running(), "拿不到进程列表时必须保守不动")

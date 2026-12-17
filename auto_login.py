@@ -78,8 +78,10 @@ KNOWN_SERVICES = [
     ("中国联通 (CUCC NET)", "中国联通(常州)"),
 ]
 
-# 只看"真正的代理客户端"：进程名里带 service 的后台服务不算。
-PROXY_CLIENT_HINTS = ("0dcloudcore", "0dcloud.exe", "clash", "mihomo", "verge-mihomo",
+# 只看"真正在工作的代理客户端"：后台服务不算；代理 GUI 主程序也不算——
+# 0dcloud.exe 在退出代理后可能仍驻留托盘，此时内核已经退出、系统代理是死端口，
+# 再把 GUI 进程当成"代理在用"会让脚本一直跳过，并且无法自动清理死代理。
+PROXY_CLIENT_HINTS = ("0dcloudcore", "clash", "mihomo", "verge-mihomo",
                       "v2ray", "v2raya", "sing-box", "xray", "shadowsocks", "trojan", "naive")
 
 
