@@ -371,8 +371,7 @@ class DeadProxyTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"winreg": reg}), \
                 mock.patch.object(app, "IS_WINDOWS", True), \
                 mock.patch.object(app, "_run", return_value=self._fake_tasklist(out)), \
-                mock.patch.object(app.socket, "create_connection",
-                                  side_effect=ConnectionRefusedError()):
+                mock.patch.object(app, "_local_tcp_listening_ports", return_value=set()):
             self.assertFalse(app._proxy_in_use())
             self.assertTrue(app.heal_dead_proxy())
             reg.SetValueEx.assert_called_once()
@@ -449,20 +448,38 @@ class ProxyEndpointTests(unittest.TestCase):
             "ProxyEnable": 1, "ProxyServer": "http=127.0.0.1:1;https=[::1]:2"}[name], 1)
         with mock.patch.dict(sys.modules, {"winreg": reg}), mock.patch.object(app, "IS_WINDOWS", True), \
                 mock.patch.object(app, "_proxy_client_running", return_value=False), \
-                mock.patch.object(app.socket, "create_connection",
-                                  side_effect=[ConnectionRefusedError(), mock.MagicMock()] * 2):
+                mock.patch.object(app, "_local_tcp_listening_ports", return_value={2}):
             self.assertFalse(app.heal_dead_proxy())
             reg.SetValueEx.assert_not_called()
             self.assertTrue(app._proxy_in_use())
 
-    def test_remote_unknown_timeout_and_refused(self):
-        with mock.patch.object(app.socket, "create_connection", side_effect=TimeoutError()) as conn:
+    def test_remote_unknown_and_invalid_are_not_refused(self):
+        with mock.patch.object(app, "_local_tcp_listening_ports", return_value=set()):
             for server in ("", "proxy.example:8000", "127.0.0.1:99999"):
                 self.assertFalse(app._all_local_proxies_refused(server))
-            conn.assert_not_called()
+
+    def test_closed_local_port_is_refused_without_connecting(self):
+        # 关闭的本地端口即使 connect 会超时，只要没有 LISTENING 就应判定为死代理。
+        with mock.patch.object(app, "_local_tcp_listening_ports", return_value=set()), \
+                mock.patch.object(app.socket, "create_connection",
+                                  side_effect=AssertionError("不应依赖短超时连接探测")):
+            self.assertTrue(app._all_local_proxies_refused("127.0.0.1:17891"))
+            self.assertTrue(app._all_local_proxies_refused(
+                "http=127.0.0.1:7890;https=[::1]:7891"))
+
+    def test_listening_local_port_is_kept_and_unknown_listeners_are_conservative(self):
+        with mock.patch.object(app, "_local_tcp_listening_ports", return_value={7890}):
             self.assertFalse(app._all_local_proxies_refused("127.0.0.1:7890"))
-            conn.side_effect = ConnectionRefusedError()
-            self.assertTrue(app._all_local_proxies_refused("127.0.0.1:7890"))
+        with mock.patch.object(app, "_local_tcp_listening_ports", return_value=None):
+            self.assertFalse(app._all_local_proxies_refused("127.0.0.1:7890"))
+
+    def test_netstat_listener_parsing_ignores_established_connections(self):
+        out = ("  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       2476\n"
+               "  TCP    127.0.0.1:17891        127.0.0.1:50000        ESTABLISHED     1234\n"
+               "  TCP    [::]:8080              [::]:0                 LISTENING       789\n")
+        fake = mock.Mock(returncode=0, stdout=out.encode("gbk"), stderr=b"")
+        with mock.patch.object(app, "_run", return_value=fake):
+            self.assertEqual(app._local_tcp_listening_ports(), {135, 8080})
 
 
 if __name__ == "__main__":

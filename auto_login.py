@@ -112,27 +112,52 @@ def _proxy_client_running():
         return True
 
 
+def _local_tcp_listening_ports():
+    """返回本机所有处于 LISTENING 的 TCP 端口；拿不到时返回 None。"""
+    try:
+        r = _run(["netstat", "-ano", "-p", "tcp"], capture_output=True, timeout=15)
+        raw = r.stdout or b""
+        if r.returncode or not raw.strip():
+            return None
+        txt = raw.decode("gbk", "replace")
+        if "\ufffd" in txt or not txt.strip():
+            txt = raw.decode("utf-8", "replace")
+        ports = set()
+        for line in txt.splitlines():
+            parts = line.split()
+            if len(parts) < 4 or parts[0].upper() != "TCP":
+                continue
+            if parts[3].upper() != "LISTENING":
+                continue
+            try:
+                ports.add(int(parts[1].rsplit(":", 1)[1]))
+            except (IndexError, ValueError):
+                continue
+        return ports
+    except Exception:
+        return None
+
+
 def _all_local_proxies_refused(server):
-    """只有每个代理端点都明确拒绝本地连接，才允许清理。"""
+    """只有每个代理端点都明确是无人监听的本地端口，才允许清理。
+
+    不能只靠短超时的 socket.connect 判断：Windows 对本机关闭端口的拒绝
+    可能要 2 秒才返回，短超时会被误判成“状态未知”，导致永远跳过、不清理。
+    """
     entries = [part.strip() for part in server.split(";") if part.strip()]
     if not entries:
         return False
+    listening = _local_tcp_listening_ports()
+    if listening is None:
+        return False  # 无法确认端口状态时保守保留
     for entry in entries:
         endpoint = entry.split("=", 1)[-1].strip()
         match = re.fullmatch(r"(127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})",
                              endpoint, re.I)
         if not match or not 1 <= int(match[2]) <= 65535:
             return False
-        host = match[1].lower()
-        hosts = ("127.0.0.1", "::1") if host == "localhost" else (host.strip("[]"),)
-        for address in hosts:
-            try:
-                with socket.create_connection((address, int(match[2])), timeout=0.5):
-                    return False
-            except ConnectionRefusedError:
-                continue
-            except OSError:
-                return False
+        if int(match[2]) in listening:
+            return False
     return True
 
 
