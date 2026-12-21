@@ -5,6 +5,7 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -427,17 +428,27 @@ class AutomaticConnectionTests(unittest.TestCase):
         self.assertEqual(self._run.call_args[0][0][:3], ["netsh", "wlan", "connect"])
         self.cmd_login.assert_called_once_with(self.cfg, force=False)
 
-    def test_proxy_started_while_connecting(self):
-        self.current_ssid.side_effect = ["", self.campus]
-        self._proxy_in_use.side_effect = [False, False, True]
-        self.assertEqual(app.cmd_boot(self.cfg), 3)
-        self.cmd_login.assert_not_called()
+    def test_proxy_started_while_connecting_still_authenticates_on_campus(self):
+        self.current_ssid.side_effect = ["", self.campus, self.campus]
+        self._proxy_in_use.side_effect = [False, False]
+        self.assertEqual(app.cmd_boot(self.cfg), 0)
+        self.cmd_login.assert_called_once_with(self.cfg, force=True)
+
+    def test_proxy_does_not_block_auth_when_already_on_campus(self):
+        self.wlan_connected.return_value = True
+        self.current_ssid.return_value = self.campus
+        self._proxy_in_use.return_value = True
+        self.assertEqual(app.cmd_boot(self.cfg, periodic=True), 0)
+        self._proxy_in_use.assert_not_called()
+        self.cmd_login.assert_called_once_with(self.cfg, force=False)
 
     def test_existing_hotspot_is_preserved(self):
         self.wlan_connected.return_value = True
         self.current_ssid.return_value = "phone"
+        self._proxy_in_use.return_value = True
         self.assertEqual(app.cmd_boot(self.cfg, periodic=True), 0)
         self._run.assert_not_called()
+        self._proxy_in_use.assert_not_called()
         self.cmd_login.assert_not_called()
 
 
@@ -480,6 +491,46 @@ class ProxyEndpointTests(unittest.TestCase):
         fake = mock.Mock(returncode=0, stdout=out.encode("gbk"), stderr=b"")
         with mock.patch.object(app, "_run", return_value=fake):
             self.assertEqual(app._local_tcp_listening_ports(), {135, 8080})
+
+
+@unittest.skipUnless(sys.platform == "win32", "真实 netstat 行为仅在 Windows 上验证")
+class WindowsProxyIntegrationTests(unittest.TestCase):
+    """不 mock netstat/socket 的实机回归：防止再次把关闭的本地端口误判为在用。"""
+
+    def test_real_netstat_detects_live_and_closed_loopback_port(self):
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        port = server.getsockname()[1]
+        try:
+            ports = app._local_tcp_listening_ports()
+            self.assertIsNotNone(ports, "应能执行 netstat 并解析监听端口")
+            self.assertIn(port, ports)
+            self.assertFalse(app._all_local_proxies_refused("127.0.0.1:%d" % port))
+        finally:
+            server.close()
+        deadline = time.time() + 2
+        while time.time() < deadline:
+            if port not in (app._local_tcp_listening_ports() or set()):
+                break
+            time.sleep(0.1)
+        self.assertTrue(app._all_local_proxies_refused("127.0.0.1:%d" % port))
+
+    def test_real_closed_proxy_port_allows_cleanup(self):
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+        probe.close()
+        reg = mock.MagicMock()
+        reg.QueryValueEx.side_effect = lambda key, name: ({
+            "ProxyEnable": 1, "ProxyServer": "127.0.0.1:%d" % port}[name], 1)
+        with mock.patch.dict(sys.modules, {"winreg": reg}), \
+                mock.patch.object(app, "IS_WINDOWS", True), \
+                mock.patch.object(app, "_proxy_client_running", return_value=False):
+            self.assertTrue(app._all_local_proxies_refused("127.0.0.1:%d" % port))
+            self.assertFalse(app._proxy_in_use())
+            self.assertTrue(app.heal_dead_proxy())
+        reg.SetValueEx.assert_called_once()
 
 
 if __name__ == "__main__":

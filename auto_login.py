@@ -185,7 +185,7 @@ def _proxy_in_use():
 
 
 def heal_dead_proxy():
-    """未检测到客户端，且所有本地代理端口明确拒绝连接时，关闭失效的系统代理。"""
+    """未检测到代理内核，且所有本地代理端口都没有监听时，关闭失效的系统代理。"""
     if not IS_WINDOWS:
         return False
     try:
@@ -220,7 +220,17 @@ def heal_dead_proxy():
             if winreg.QueryValueEx(key, "ProxyServer")[0] != server:
                 return False
             winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 0)
-            log.warning("所有本地代理端口均拒绝连接，已关闭失效的系统代理")
+            try:
+                import ctypes
+                set_option = ctypes.windll.wininet.InternetSetOptionW
+                set_option.argtypes = [ctypes.c_void_p, ctypes.c_ulong,
+                                       ctypes.c_void_p, ctypes.c_ulong]
+                set_option.restype = ctypes.c_int
+                set_option(None, 39, None, 0)  # INTERNET_OPTION_SETTINGS_CHANGED
+                set_option(None, 37, None, 0)  # INTERNET_OPTION_REFRESH
+            except Exception:
+                pass
+            log.warning("所有本地代理端口均无监听，已关闭失效的系统代理")
             return True
     except Exception as e:
         log.debug("检查系统代理失败: %s", e)
@@ -743,12 +753,13 @@ def _task_command():
 def cmd_boot(cfg, *, periodic=False):
     """开机最多尝试三次，日常巡检只尝试一次，已连接时照常检查在线状态。"""
     wanted = (cfg.get("campus_ssid") or "").strip()
-    if _proxy_in_use():
-        log.warning("代理可能在用，跳过本次自动连接和认证")
-        return 3
 
     connected_now = wlan_connected()
     ssid_now = current_ssid()
+    if connected_now and wanted and ssid_now == wanted:
+        # 已经连着校园 WiFi：无论是否检测到代理，都应当完成认证，
+        # 否则代理误判或 Windows 自动连上校园网会把网络卡在未认证状态。
+        return cmd_login(cfg, force=not periodic)
     if connected_now and ssid_now != wanted:
         # 已经连着手机热点或家里 WiFi：绝对不抢，直接退出。
         log.info("当前连着 %s，不干预", ssid_now or "其他网络")
@@ -756,6 +767,9 @@ def cmd_boot(cfg, *, periodic=False):
 
     if not connected_now and ssid_now:
         return 0  # 两次查询之间已连上 WiFi，交给下一次网络事件处理
+    if _proxy_in_use():
+        log.warning("代理可能在用，跳过本次自动连接和认证")
+        return 3
     if not connected_now:
         connected = False
         for attempt in range(1 if periodic else 3):
@@ -793,9 +807,6 @@ def cmd_boot(cfg, *, periodic=False):
             return 1
         log.info("已连上 %s", wanted)
 
-    if _proxy_in_use():
-        log.warning("代理可能在用，跳过本次认证")
-        return 3
     if not wanted or current_ssid() != wanted:
         log.info("无线网络已变化，跳过本次认证")
         return 0
