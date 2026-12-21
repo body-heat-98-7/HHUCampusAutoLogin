@@ -428,27 +428,24 @@ class AutomaticConnectionTests(unittest.TestCase):
         self.assertEqual(self._run.call_args[0][0][:3], ["netsh", "wlan", "connect"])
         self.cmd_login.assert_called_once_with(self.cfg, force=False)
 
-    def test_proxy_started_while_connecting_still_authenticates_on_campus(self):
-        self.current_ssid.side_effect = ["", self.campus, self.campus]
-        self._proxy_in_use.side_effect = [False, False]
-        self.assertEqual(app.cmd_boot(self.cfg), 0)
-        self.cmd_login.assert_called_once_with(self.cfg, force=True)
+    def test_proxy_started_while_connecting_skips_auth(self):
+        self.current_ssid.side_effect = ["", self.campus]
+        self._proxy_in_use.side_effect = [False, False, True]
+        self.assertEqual(app.cmd_boot(self.cfg), 3)
+        self.cmd_login.assert_not_called()
 
-    def test_proxy_does_not_block_auth_when_already_on_campus(self):
+    def test_proxy_blocks_auth_even_when_already_on_campus(self):
         self.wlan_connected.return_value = True
         self.current_ssid.return_value = self.campus
         self._proxy_in_use.return_value = True
-        self.assertEqual(app.cmd_boot(self.cfg, periodic=True), 0)
-        self._proxy_in_use.assert_not_called()
-        self.cmd_login.assert_called_once_with(self.cfg, force=False)
+        self.assertEqual(app.cmd_boot(self.cfg, periodic=True), 3)
+        self.cmd_login.assert_not_called()
 
     def test_existing_hotspot_is_preserved(self):
         self.wlan_connected.return_value = True
         self.current_ssid.return_value = "phone"
-        self._proxy_in_use.return_value = True
         self.assertEqual(app.cmd_boot(self.cfg, periodic=True), 0)
         self._run.assert_not_called()
-        self._proxy_in_use.assert_not_called()
         self.cmd_login.assert_not_called()
 
 

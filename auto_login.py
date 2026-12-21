@@ -753,13 +753,14 @@ def _task_command():
 def cmd_boot(cfg, *, periodic=False):
     """开机最多尝试三次，日常巡检只尝试一次，已连接时照常检查在线状态。"""
     wanted = (cfg.get("campus_ssid") or "").strip()
+    # 代理保护是安全边界：只要检测到代理内核或可用的系统代理，
+    # 就不连接校园网、也不发起认证，避免校园网侧察觉代理在使用。
+    if _proxy_in_use():
+        log.warning("代理可能在用，跳过本次自动连接和认证")
+        return 3
 
     connected_now = wlan_connected()
     ssid_now = current_ssid()
-    if connected_now and wanted and ssid_now == wanted:
-        # 已经连着校园 WiFi：无论是否检测到代理，都应当完成认证，
-        # 否则代理误判或 Windows 自动连上校园网会把网络卡在未认证状态。
-        return cmd_login(cfg, force=not periodic)
     if connected_now and ssid_now != wanted:
         # 已经连着手机热点或家里 WiFi：绝对不抢，直接退出。
         log.info("当前连着 %s，不干预", ssid_now or "其他网络")
@@ -767,9 +768,6 @@ def cmd_boot(cfg, *, periodic=False):
 
     if not connected_now and ssid_now:
         return 0  # 两次查询之间已连上 WiFi，交给下一次网络事件处理
-    if _proxy_in_use():
-        log.warning("代理可能在用，跳过本次自动连接和认证")
-        return 3
     if not connected_now:
         connected = False
         for attempt in range(1 if periodic else 3):
@@ -807,6 +805,9 @@ def cmd_boot(cfg, *, periodic=False):
             return 1
         log.info("已连上 %s", wanted)
 
+    if _proxy_in_use():
+        log.warning("代理可能在用，跳过本次认证")
+        return 3
     if not wanted or current_ssid() != wanted:
         log.info("无线网络已变化，跳过本次认证")
         return 0
