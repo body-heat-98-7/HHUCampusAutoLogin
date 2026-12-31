@@ -10,6 +10,12 @@ A laptop can show a Wi-Fi connection while the campus portal still expects a log
 
 Classmates have asked me for the tool directly, and I've shared it with them on a USB drive. That's why the Chinese guide speaks directly to students and the repository includes both an installer and an uninstaller.
 
+## Feedback from classmates
+
+In an anonymous paper survey, **27 of 30 respondents (90%)** said they used the tool almost every day. All 30 were satisfied or very satisfied overall.
+
+[Read the survey report (PDF, English on page 2)](docs/user-feedback.pdf) · [View the setup wizard](docs/setup-wizard.png)
+
 ## When should the tool leave the connection alone?
 
 | Situation | Expected behavior |
