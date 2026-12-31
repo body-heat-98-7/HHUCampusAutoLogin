@@ -6,13 +6,11 @@ A Windows utility I built at Hohai University to help students reconnect to camp
 
 ## Why I built it
 
-A laptop can show a Wi-Fi connection while the campus portal still expects a login. Switching back from a phone hotspot adds another wrinkle. Windows sometimes keeps the old network settings, so signing in again won't fix the problem.
-
-Classmates have asked me for the tool directly, and I've shared it with them on a USB drive. That's why the Chinese guide speaks directly to students and the repository includes both an installer and an uninstaller.
+My laptop would sometimes reconnect to campus Wi-Fi but still ask me to sign in through the portal. I built this tool to handle that step automatically, including when I switch back from my phone hotspot.
 
 ## Feedback from classmates
 
-In an anonymous paper survey, **27 of 30 respondents (90%)** said they used the tool almost every day. All 30 were satisfied or very satisfied overall.
+I shared the tool with classmates mostly on USB drives. In an anonymous paper survey, 27 of 30 respondents (90%) said they used the tool almost every day. All 30 were satisfied or very satisfied overall.
 
 [Read the survey report (PDF, English on page 2)](docs/user-feedback.pdf) · [View the setup wizard](docs/setup-wizard.png)
 
