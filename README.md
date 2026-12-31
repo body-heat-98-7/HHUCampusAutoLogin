@@ -1,324 +1,131 @@
-# HHUCampusAutoLogin
+# HHUCampusAutoLogin · 河海大学校园网自动登录工具
 
-[English overview](README.en.md)
+[下载 Windows 版](https://github.com/body-heat-98-7/HHUCampusAutoLogin/releases/latest) · [安装向导截图](docs/setup-wizard.png) · [用户反馈报告](docs/user-feedback.pdf) · [English overview](README.en.md)
 
-水之子们好！\
-河海sb校园网困扰我们已久，想要找自动连接脚本却发现都是前辈们的旧代码，使用起来效果不理想，本人调教了dsh和gpt3天，并结合了前辈们开源的部分代码，搓出来了这一款自动连接脚本\
-该脚本考虑了多种连接可能性，包括开机自启，热点切校园网，windows网络自动断连等，大部分情况均可自连\
-做了傻瓜式安装，根据指引一步步操作即可（你也可以把网址丢给dsh让它帮你装）\
-大部分常见事项都在下面，仔细看就行\
-纯 Python 标准库实现：**不需要浏览器、不需要 chromedriver、没有常驻进程**。
+电脑已经连上校园 Wi-Fi，却还要打开网页重新登录？我在河海大学学习期间开发了这个工具，帮助同学在登录 Windows、网络中断或手机热点断开后，使用自己的校园网账号恢复连接。
+
+这是学生个人项目，适配河海大学锐捷 RG-SAM+ ePortal。Windows 可执行版无需安装 Python、浏览器驱动或额外插件。程序由计划任务按需启动，检查完成后退出。
+
+## 快速安装
+
+适用于 **Windows 10 / 11（x64）**。首次使用前，请在 Windows 中连接并保存校园 Wi-Fi，确认自己能通过学校认证页面正常登录。
+
+> **安装前请了解**：程序会在当前 Windows 用户下创建计划任务。运行时，如果确认本地手动代理已失效，程序可能自动关闭该设置。认证使用 HTTP，密码的本地加密不提供传输加密。请先阅读下方的[网络行为与账号安全](#网络行为与账号安全)。
+
+1. 打开 [最新发布页](https://github.com/body-heat-98-7/HHUCampusAutoLogin/releases/latest)，在 **Assets** 中选择文件名以 `-windows-x64.zip` 结尾的安装包。GitHub 的 **Code → Download ZIP** 下载的是源码，不含可执行文件。
+2. 将压缩包**完整解压**到当前用户可写、准备长期保留的文件夹，例如 `文档\HHUCampusAutoLogin`。请勿直接在压缩包中运行。
+3. 使用平时登录 Windows 的账号双击 `install.cmd`，按提示填写学号、密码并选择与校园网登录页一致的服务。学校未调整认证地址时，门户设置保留默认值。
+4. 等待计划任务创建和首次试运行结束。若提示未完成，请查看窗口提示和安装目录下的 `logs\auto_login.log`。
+
+请保留整个安装目录，包括用于配置和手动操作的 `HHUCampusAutoLogin.exe`，以及供计划任务调用的 `HHUCampusAutoLogin-background.exe`。后台程序无需手动打开。
+
+## 什么时候会自动连接？
+
+程序在登录 Windows、发生网络连接事件以及定时巡检时检查网络，默认巡检间隔为 **2 分钟**。自动流程优先检查代理状态。
+
+| 当前情况 | 自动流程的处理方式 |
+| --- | --- |
+| 代理可能正在使用，或代理状态无法确认 | 跳过本次自动连接和认证，返回退出码 `3` |
+| 已连接手机热点或其他 Wi-Fi | 保留现有连接，不主动切换到校园网 |
+| 热点已断开，确认没有连接 Wi-Fi | 尝试连接 Windows 已保存的校园 Wi-Fi |
+| 已连接校园 Wi-Fi，但仍使用其他网络的地址 | 尝试重新获取 IP 地址，再检查网络状态 |
+| 已识别校园网，认证已过期 | 获取当前连接的认证参数，尝试重新登录 |
+| 网络正常 | 无需重复登录。有可用的会话记录时，尝试续期 |
+
+**Windows 自带的自动连接独立运行。** 如果希望由本工具决定何时连接，请保留已保存的校园 Wi-Fi 配置，并在 Windows 中取消该网络的“自动连接”。程序不会主动断开已有连接。
+
+## 网络行为与账号安全
+
+- **系统代理**：除 `setup` 和 `uninstall` 外，程序启动时会检查失效的手动代理，执行 `check` 时也一样。仅在未检测到代理内核、配置指向本机且所有相关端口均确认没有监听时，才会关闭 Windows 手动代理。远程地址、超时或无法识别的配置会保留。
+- **本地凭据**：Windows 下默认使用当前用户的 DPAPI 保护密码。配置后请检查 `password_scheme`，其中 `plain` 表示明文保存。请勿分享已配置的安装目录、`config.json`、会话缓存或未经脱敏的日志。
+- **认证传输**：当前实现通过 HTTP 向配置的门户提交认证请求。请确认连接的是学校提供的网络，核实认证地址后再使用。请勿将其他服务的密码用于校园网。
+- **使用范围**：请仅使用本人账号，遵守学校网络使用规定。本工具自动完成常规门户登录，仍需有效账号和网络使用权限。
 
 ## 同学使用反馈
 
-我主要通过 U 盘把工具分享给同学。回收的 **30 份匿名纸质问卷**中，27 人（90%）表示几乎每天使用，30 人都对整体体验选择了“满意”或“很满意”。
+我主要通过 U 盘向同学分享这个工具。在回收的 **30 份匿名纸质问卷**中，27 人（90%）表示几乎每天使用，30 人对整体体验选择了“满意”或“很满意”。统计仅反映这批受访者的体验。
 
-[查看中英文调查报告（PDF）](docs/user-feedback.pdf) · [查看安装向导截图](docs/setup-wizard.png)
-
-## ⚠️ 特别提醒
-
-**校园网下不要挂梯子！！！！！！！！**  
-**校园网下不要挂梯子！！！！！！！！**  
-**校园网下不要挂梯子！！！！！！！！** 
-会让脚本失效 而且蜀黍可能请你去喝茶 不要作死
-
-> **代理保护说明：检测到代理软件正在运行时，脚本不会连接校园网，也不会自动认证。** 即使手机热点断开，脚本也会继续跳过。退出代理软件并断开热点后，下一轮巡检会尝试连接校园网。
-
-代理本身出问题请按你所用软件的说明排查，不属于本项目的范围。
-
-> 唯一和脚本相关的排查：如果"浏览器打不开网页但显示连接正常"，先看
-> `设置 → 网络和 Internet → 代理` 里的「使用代理服务器」是不是还开着。
-## 特性（脚本功能作用大致描述）
-
-- **自动连接校园网**：登录 Windows、网络连接事件和定时巡检（默认每 2 分钟）都会检查。已连校园 WiFi 就检查认证，已连手机热点或其他 WiFi 就保持原连接。只有明确检测到 WiFi 断开时才会尝试连接已保存的校园 WiFi。
-- **代理可能在用时跳过自动连接和认证**（退出码 3）：检测到常见代理内核、仍在监听的本地系统代理、远程系统代理或无法确认代理状态时，脚本跳过本次任务，既不连接校园网也不认证。关闭代理并断开热点后，下一轮巡检会尝试连接校园网。脚本不会主动断开已有连接，也不控制 Windows 自带的自动连接。
-- **清理失效的本地系统代理**：仅在未检测到代理内核且所有配置的本地代理端口都没有程序监听时，自动关闭 Windows 手动代理并通知系统立即生效。
-- **切网自动修复 DHCP**：从手机热点切回校园网时，Windows 常拿旧租约去续租而被服务器拒绝（DHCPNAK），表现就是"连上 WiFi 却一直没 IP"。脚本检测到"连着校园 SSID 但 IP 不属于校园网段"时会自动释放并重取租约
-- **换网段自适应**：`queryString` 绑定本机 IP，脚本每次从网关跳转页实时抓取，换 AP / 换楼不会失效
-- **密码 DPAPI 加密**：用当前 Windows 用户凭据加密，拷走配置文件也解不开
-- **跳过其他网络**：先检查本机地址和门户可达性，未识别为校园网时跳过认证
-- **诊断信息**：认证过程写入日志，配置错误会给出提示，便于排查原因
-
-## 快速开始（Windows）（安装看这里）
-
-### 推荐：下载可执行版，无需安装 Python
-
-1. 打开 [最新版本下载](https://github.com/body-heat-98-7/HHUCampusAutoLogin/releases/latest)，下载那个文件体量最大的zip
-2. 将 ZIP **全部解压**到一个长期保留、当前用户可写的文件夹，例如 `文档\HHUCampusAutoLogin`。不要直接在压缩包内运行！
-3. 双击 `install.cmd`，填写学号、密码并选择运营商。配置完成后会建立计划任务并立即试运行一次。（门户地址回车即可）
-4. 保留整个文件夹。登录 Windows 后，计划任务按设定间隔检查网络；就ok了
-> 如果希望由脚本根据代理状态决定是否连接，请保留校园 WiFi 配置，并关闭 Windows 对该网络的“自动连接”。否则 Windows 可能自行连接。
-
-适用于 Windows 10 / 11 的 x64 电脑。`HHUCampusAutoLogin.exe` 用于配置和手动操作，`HHUCampusAutoLogin-background.exe` 用于后台巡检，两个文件都要保留。
-
-修改账号或运营商：再次双击 `install.cmd`，或在该文件夹打开终端运行 `.\HHUCampusAutoLogin.exe setup`。查看日志：`logs/auto_login.log`。
-
-卸载：双击 `uninstall.cmd`，确认计划任务删除成功后再删除文件夹。移动文件夹或升级版本后，请重新运行 `install.cmd` 更新计划任务中的路径。卸载只删除计划任务，不删除本地账号配置。
-
-**Code → Download ZIP 下载的是源码，不包含 EXE。无需 Python 的用户请下载 Releases 中的 Windows ZIP。**
-
-## 可选优化：关闭无线网卡省电 追求绝对稳定的看这里
-
-Windows 允许系统"为省电"临时关闭无线网卡，这可能造成偶发的短暂掉线。
-在事件日志里表现为 `Microsoft-Windows-WLAN-AutoConfig` 的 **8003** 事件，
-原因为 **"网络被驱动程序断开连接"**。
-
-本程序**不会自动修改**系统电源设置（需要管理员权限，且属于系统策略变更，
-应由使用者自行决定）。如需优化，手动设置一次即可，永久生效。
-
-### 方法一 图形界面（推荐）
-
-1. `Win + X` → **设备管理器**
-2. 展开 **网络适配器**，找到无线网卡（例如 `Realtek 8922AE-VP WiFi 7 PCI-E NIC`）选你自己的网卡型号，不确定问唐包或者肥鱼
-3. 右键 → **属性** → **电源管理** 标签
-4. 取消勾选 **"允许计算机关闭此设备以节约电源"** → 确定
-5. 断开并重新连接一次 WiFi 使其生效
-
-### 方法二 命令行（需管理员 PowerShell）
-
-```powershell
-$guid = (Get-NetAdapter -Name "WLAN").InterfaceGuid
-$cls  = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}"
-
-Get-ChildItem $cls -ErrorAction SilentlyContinue | ForEach-Object {
-    $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
-    if ($p.NetCfgInstanceId -eq "{$guid}") {
-        Set-ItemProperty $_.PSPath -Name PnPCapabilities -Value 0x10 -Type DWord
-        Write-Host "已关闭省电: $($p.DriverDesc)"
-    }
-}
-```
-
-`PnPCapabilities` 的 `0x10` 位表示"禁止系统为省电关闭该设备"。
-
-### 如何还原
-
-把 `PnPCapabilities` 改回 `0`，或在设备管理器中重新勾选该选项：
-
-```powershell
-$guid = (Get-NetAdapter -Name "WLAN").InterfaceGuid
-$cls  = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}"
-
-Get-ChildItem $cls -ErrorAction SilentlyContinue | ForEach-Object {
-    $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
-    if ($p.NetCfgInstanceId -eq "{$guid}") {
-        Set-ItemProperty $_.PSPath -Name PnPCapabilities -Value 0 -Type DWord
-        Write-Host "已恢复省电: $($p.DriverDesc)"
-    }
-}
-```
-
-### 取舍
-
-关闭省电后，网卡在空闲时不会断电，**电池续航可能略有下降**
-（通常为毫瓦级，日常使用难以察觉）。
-
-如果你的机器很少出现掉线，**完全可以不做这一步**——程序内置的
-「网络已连接」事件触发与自动重连，已能在掉线后约 1 秒重新完成认证。
+[查看中英文报告及各项功能评价（PDF）](docs/user-feedback.pdf)
 
 ## 常见问题
 
-### 排查第一步：看日志
+先用记事本打开安装目录下的 `logs\auto_login.log`，对照问题发生的时间查看最近几行。若要反馈问题，请一并说明 Windows 版本、工具版本和当时连接的网络类型，并隐去个人信息。
 
-打开安装文件夹 → 进 `logs` → 用记事本打开 `auto_login.log`，看最后 10 行。
+| 现象或日志提示 | 建议先检查 |
+| --- | --- |
+| 开机后未连接校园网 | 确认 Windows 已保存目标 Wi-Fi、当前没有连接其他热点，并查看日志是否提示代理可能在用。等待下一轮巡检，或运行下方的 `boot` 命令。 |
+| 设备未注册 | 使用浏览器打开学校认证页面，按学校提示完成首次登录或设备登记，再重试。 |
+| 服务名不对、账号或密码错误 | 先确认能手动登录，再运行 `install.cmd` 更新账号和运营商。 |
+| 拿不到 `queryString` | 检查连接的 Wi-Fi、门户地址和网络状态。打开浏览器确认能否进入学校认证页。 |
+| 从热点切回校园网后无法上网 | 等待系统重新获取 IP 地址。若仍未恢复，断开并重新连接校园 Wi-Fi，检查是否需要手动认证。 |
+| 即时通讯可用，浏览器打不开网页 | 分别检查校园网认证状态、Windows“设置 → 网络和 Internet → 代理”中的手动代理设置，以及域名解析情况。仅凭这一现象无法确定原因。 |
+| 没有新的日志 | 检查计划任务是否存在、程序路径是否有效、当前用户是否有目录写入权限。正常在线时部分信息仅在调试模式下显示。 |
 
----
+### 无线网络频繁断开
 
-**Q1：日志报「设备未注册」**
+先区分 Wi-Fi 连接中断和门户认证过期。如果 Wi-Fi 图标也显示断开，可在 Windows 事件查看器中查看 `Microsoft-Windows-WLAN-AutoConfig` 日志，结合断开原因排查网卡驱动和电源管理。
 
-自己用浏览器登录一次校园网就行
-你平常怎么登录，这里怎么操作
-嫌慢的可以在浏览器地址栏输入 `http://10.96.0.155`，用学号和密码登录，看到「登录成功」页面就完事。
+若问题常在待机后出现，可在“设备管理器 → 网络适配器 → 无线网卡 → 属性 → 电源管理”中记录原设置，再尝试取消“允许计算机关闭此设备以节约电源”。部分设备没有该选项。此调整可能增加耗电量，若无改善可恢复原设置。工具不会自动修改电源策略。
 
-登录完脚本还是没反应，就**重启电脑**。
+## 更新配置、升级与卸载
 
----
+- **更换账号、密码或运营商**：重新运行 `install.cmd`。如果只需更新配置，也可以在安装目录中执行 `.\HHUCampusAutoLogin.exe setup`。
+- **更换校区**：先确认校园 Wi-Fi 名称和认证页面列出的服务。只有配置与当前网络不一致时才需要调整。运营商名称可能带有校区字样，请以实际登录页为准。
+- **移动或升级**：在新目录中重新运行 `install.cmd`，使计划任务指向正确的程序路径。
+- **卸载**：双击 `uninstall.cmd`，确认计划任务已删除。卸载程序会保留本地配置。如不再使用，请自行删除包含账号配置和日志的安装目录。
 
-**Q2：连上了校园网，但一直上不了网**
+## 从源码运行
 
-看日志最后几行，对号入座：
-
-| 日志里看到 | 原因 | 怎么办 |
-|---|---|---|
-| `拿不到 queryString` | 系统代理还开着 | 按 README 顶部「特别提醒」关掉系统代理 |
-| `设备未注册` | 学校没登记这台电脑 | 按 Q1 操作 |
-| `服务名不对` | 运营商选错了 | 双击 `install.cmd` 重选 |
-| 账号 / 密码相关 | 填错了 | 双击 `install.cmd` 重填 |
-| 什么都没有，或只有「在线正常」 | 还没轮到 | 等 2 分钟 |
-
----
-
-**Q3：从手机热点切回校园网，连上了却没网**
-
-Windows 拿着上一次的 IP 去续，被学校服务器拒绝了。
-
-**等 30 秒**。如果还是没网，按顺序试：
-1. 打开浏览器随便访问一个网页——如果跳出学校的登录页，就手动登录一次
-2. 还不行就**重启电脑**
-
----
-
-**Q4：开机后 WiFi 没连上**
-
-确认代理客户端已退出、热点已断开，且 Windows 已保存校园 WiFi。可等待下一轮巡检，或运行 `python auto_login.py boot` 立即重试。
-
----
-
-**Q4.4：WiFi 信号满格，却完全没网**
-
-十有八九是**系统代理指向了一个没在运行的端口**（常见于代理软件关掉后没恢复设置）。
-此时浏览器、Office、证书吊销检查全部连到死端口，而 QQ / 微信不走系统代理，照常能用。
-
-自查：
-
-`powershell
-Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" |
-    Select-Object ProxyEnable, ProxyServer
-`
-
-ProxyEnable = 1 且那个端口没有程序监听，就是它。脚本已内置自愈：
-仅在未检测到代理客户端且所有本地代理端口均拒绝连接时才关闭。远程地址、超时或无法识别的配置会保留。
-
-手动处理：设置 → 网络和 Internet → 代理 → 关闭"使用代理服务器"。
-
----
-
-**Q4.5：QQ、微信能用，浏览器却打不开网页**
-
-这是 **DNS 挂了**的典型表现：浏览器要靠 DNS 把域名解析成 IP，QQ / 微信内置服务器 IP 列表、不依赖 DNS。
-
-校园网还有个特点：**认证前会把对外的 53 端口封死**，所以外部 DNS 服务器（223.5.5.5、114、8.8.8.8）全部解析不了。
-解决办法是让 DNS 走 HTTPS（DoH，443 端口封不住），以管理员 PowerShell 执行：
-
-```powershell
-netsh dns add encryption server=223.5.5.5 dohtemplate=https://dns.alidns.com/dns-query autoupgrade=yes udpfallback=yes
-netsh interface ip set dns name="WLAN" static 223.5.5.5 primary
-ipconfig /flushdns
-```
-
-配好后用 `Resolve-DnsName www.baidu.com` 验证。
-**注意 `nslookup` 不走 DoH，它超时是正常的，别拿它判断。**
-
----
-
-**Q5：用着用着断几秒又好了**
-
-分两种情况：
-
-- **WiFi 图标断开了** → 关掉网卡省电。具体方法看上面「可选优化：关闭无线网卡省电」那一节。
-- **WiFi 一直连着但没网** → 学校的登录过期了，脚本 1 秒内会自动重新登录，不用管。
-
----
-
-**Q6：换校区 / 换运营商**
-
-**换运营商**：双击 `install.cmd`，重新选一次就行。
-
-**换校区**：一般**不用改**。默认的 `eportal.hhu.edu.cn` / `10.96.0.155` 是学校统一的认证门户，
-江宁和常州用的是同一套
-
-服务名里带「常州」只是运营商通道的名字，跟你人在哪个校区没关系。
-
-只有学校调整了门户地址时，才需要改 `config.json` 里的 `portal_host` 和 `portal_ip`。
-
-## 免责声明
-
-- 请使用**自己的账号**，不要共享账号：校园网通常限制同时在线设备数，多设备互踢只会谁都上不了。
-- 请遵守所在学校的网络使用规定。
-- 本项目仅自动化"打开认证页填表提交"这一人工操作，不绕过任何认证机制。
-- 按 MIT 协议使用，作者不对因使用本工具造成的任何后果负责。
-
-### 使用源码运行的方法（小白别看）
-
-先安装 Python 3.8+，然后运行：
+请先安装 Git 和 Python 3.8 或更高版本。脚本运行时仅依赖 Python 标准库。
 
 ```powershell
 git clone https://github.com/body-heat-98-7/HHUCampusAutoLogin.git
 cd HHUCampusAutoLogin
-
-python auto_login.py setup      # 填学号、密码，选运营商
-python auto_login.py install    # 安装计划任务（每 2 分钟一次）
+python auto_login.py setup
+python auto_login.py install
 ```
 
-安装了 Python 后，也可以直接双击源码目录中的 `install.cmd`。
+也可以在装有 Python 的电脑上双击源码目录中的 `install.cmd`。
 
-计划任务在当前 Windows 用户下运行。密码使用该用户的 DPAPI 加密，请用日常登录 Windows 的账号配置和安装。
+### 常用命令
 
-## 命令
+在安装目录打开 PowerShell。使用源码时，将下表中的 `.\HHUCampusAutoLogin.exe` 替换为 `python auto_login.py`。
 
-| 命令 | 作用 |
-|---|---|
-| `python auto_login.py` | 巡检一次：在线就退出，掉线就认证 |
-| `python auto_login.py setup` | 修改账号 / 密码 / 运营商 |
-| `python auto_login.py install` | 安装计划任务 |
-| `python auto_login.py uninstall` | 删除计划任务 |
-| `python auto_login.py check` | 只检测状态 |
-| `python auto_login.py boot` | 开机流程：没网就连校园网 + 认证（开机启动项调用） |
-| `python auto_login.py logout` | 主动下线（测试用） |
-| `--verbose` | 输出调试日志 |
-| `--force` | 忽略"已在线"，强制认证 |
+| 命令 | 用途 |
+| --- | --- |
+| `.\HHUCampusAutoLogin.exe` | 执行一次常规巡检 |
+| `.\HHUCampusAutoLogin.exe check` | 检查网络状态，不提交认证。启动时仍可能清理已失效的本地代理 |
+| `.\HHUCampusAutoLogin.exe boot` | 立即执行一次开机连接与认证流程 |
+| `.\HHUCampusAutoLogin.exe setup` | 更新账号、密码及服务配置 |
+| `.\HHUCampusAutoLogin.exe install` | 安装或更新计划任务 |
+| `.\HHUCampusAutoLogin.exe uninstall` | 删除计划任务，保留配置 |
+| `.\HHUCampusAutoLogin.exe logout` | 主动下线，会中断当前校园网会话 |
 
-可执行版将命令中的 `python auto_login.py` 换成 `.\HHUCampusAutoLogin.exe`，例如 `.\HHUCampusAutoLogin.exe check`。后台程序无需手动打开。
+需要排查问题时可追加 `--verbose` 输出调试日志。`--force` 用于强制重新认证，会改变常规巡检流程，日常使用无需添加。
 
-## 配置项
+### 配置参考
 
-`config.json`（由 `setup` 生成，已在 `.gitignore` 中）：
+`setup` 会生成 `config.json`。字段示例见 [config.example.json](config.example.json)。
 
-| 字段 | 说明 |
-|---|---|
+| 字段 | 默认值或用途 |
+| --- | --- |
 | `portal_host` | 门户域名，默认 `eportal.hhu.edu.cn` |
-| `portal_ip` | 门户 IP，默认 `10.96.0.155`（掉线时 DNS 不可用，必须直连 IP） |
+| `portal_ip` | 门户 IP，默认 `10.96.0.155` |
 | `campus_ip_prefix` | 校园网段前缀，默认 `10.` |
-| `campus_ssid` | 校园 WiFi 名称，默认 `Hohai University`。脚本靠它判断“现在是不是在校园网”、WiFi 掉线后要不要连回、以及连错网段时重取 DHCP |
-| `username` | 学号 |
-| `password` / `password_scheme` | DPAPI 密文，或 `plain` 明文 |
-| `service` | 运营商服务名，见下 |
-| `interval_minutes` | 巡检间隔，默认 2 分钟 |
+| `campus_ssid` | 校园 Wi-Fi 名称，默认 `Hohai University` |
+| `username` | 本人学号 |
+| `password`、`password_scheme` | 密码及其保存方式 |
+| `service` | 认证服务，例如 `校园外网服务(out-campus NET)`、`中国移动(CMCC NET)`、`中国电信(常州)`、`中国联通(常州)` |
+| `interval_minutes` | 巡检间隔，默认 `2` 分钟。修改后请重新安装计划任务 |
 
-可选的服务名（来自门户 `getServices`，江宁、常州是同一套）：
+### 工作原理
 
-```
-校园外网服务(out-campus NET)     # 校园网
-中国移动(CMCC NET)
-中国电信(常州)
-中国联通(常州)
-```
+校园网认证过期时，网络探测请求可能收到门户跳转页。程序检查探测端点是否返回预期的 HTTP 204，避免将返回 HTTP 200 的登录页误判为已联网。需要认证时，程序从当前门户跳转信息中提取 `queryString`。该参数与当前连接有关，切换接入点或 IP 地址变化后需要重新获取。
 
-## 工作原理
+实现细节见 [auto_login.py](auto_login.py)，测试用例见 [tests](tests/)。
 
-掉线时，网关会把任意 HTTP 请求替换成一个跳转页：
+## 开发与许可
 
-```html
-<script>top.self.location.href='http://eportal.hhu.edu.cn/eportal/index.jsp?
-  wlanuserip=<加密的本机IP>&wlanacname=...&nasip=...&mac=...&t=wireless-v2&...'</script>
-```
+开发过程中使用了 AI 辅助工具，并参考了前人公开的校园网登录项目。感谢提供使用反馈的河海同学。
 
-脚本从中提取 `queryString`，再直连门户 IP 提交认证：
-
-```
-POST http://10.96.0.155/eportal/InterFace.do?method=login
-Host: eportal.hhu.edu.cn
-Content-Type: application/x-www-form-urlencoded; charset=UTF-8
-
-userId=<双层URL编码的学号>&password=<双层URL编码的密码>&service=<服务名>
-&queryString=<双层URL编码的参数>&operatorPwd=&operatorUserId=&validcode=
-&passwordEncrypt=false
-```
-
-返回 `{"result":"success","userIndex":"..."}` 即成功。在线期间每 2 分钟调用
-`InterFace.do?method=keepalive` 续期。
-
-几个必须注意的点（都是踩过的坑）：
-
-1. **在线判断只认 HTTP 204**。掉线时网关返回 200 + 跳转页，把 200 当"在线"会导致永远不登录。
-2. **必须直连 IP 并伪造 Host 头**。认证前 DNS 通常被校园网封死，用域名会直接解析失败。
-3. **抓 `queryString` 要用纯 IP 探测**。用 `connect.rom.miui.com` 这类域名探测，认证前会 `getaddrinfo` 失败；
-   改用 `http://223.5.5.5/`、`http://1.1.1.1/` 这类纯 IP 请求，网关同样会回拦截页，里面就带 `wlanuserip`。
-4. **必须用裸 socket 发请求**。网关拦截页对 `urllib` 的连接会直接 RST（`WinError 10054`），
-   换成自己拼的浏览器式 `HTTP/1.1` 请求才能正常读到响应。
-5. **`queryString` 绑定 IP**，缓存会失效，必须每次重新抓。
-6. **值要双层 URL 编码**，与页面 `encodeURIComponent(encodeURIComponent(x))` 一致。
-
-## License
-
-[MIT](LICENSE)
+[MIT 许可证](LICENSE) · [第三方项目及许可说明](THIRD_PARTY_NOTICES.txt)
