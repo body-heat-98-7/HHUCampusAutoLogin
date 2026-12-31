@@ -2,7 +2,7 @@
 
 [下载 Windows 版](https://github.com/body-heat-98-7/HHUCampusAutoLogin/releases/latest) · [安装向导截图](docs/setup-wizard.png) · [用户反馈报告](docs/user-feedback.pdf) · [English overview](README.en.md)
 
-电脑已经连上校园 Wi-Fi，却还要打开网页重新登录？我在河海大学学习期间开发了这个工具，帮助同学在登录 Windows、网络中断或手机热点断开后，使用自己的校园网账号恢复连接。
+HHUCampusAutoLogin 是一款适用于 Windows 的河海大学校园网自动登录工具。登录 Windows、网络中断后恢复或从手机热点切回校园 Wi-Fi 时，工具会检查连接状态，并在需要时使用本人的校园网账号完成认证。
 
 这是学生个人项目，适配河海大学锐捷 RG-SAM+ ePortal。Windows 可执行版无需安装 Python、浏览器驱动或额外插件。程序由计划任务按需启动，检查完成后退出。
 
